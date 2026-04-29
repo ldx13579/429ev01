@@ -45,4 +45,13 @@ public class Contract extends BaseEntity {
     
     private Integer version;
     private String remark;
+    
+    private BigDecimal costAmount;
+    private BigDecimal costAmountCny;
+    
+    private String invoiceStatus;
+    private BigDecimal invoicedAmount;
+    private BigDecimal invoicedAmountCny;
+    private String taxRefundStatus;
+    private BigDecimal taxRefundAmount;
 }

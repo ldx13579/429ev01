@@ -10,6 +10,8 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
 import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
 
 @Tag(name = "财务管理", description = "收付款、外汇核销、开票申请、退税流程、盈亏计算、应收应付台账")
 @RestController
@@ -39,6 +41,12 @@ public class FinanceController {
         return Result.success(financeService.getPaymentById(id));
     }
     
+    @Operation(summary = "查询收付款核销明细")
+    @GetMapping("/payment/{id}/verify-details")
+    public Result<List<FinancePaymentVerifyDetail>> getPaymentVerifyDetails(@PathVariable Long id) {
+        return Result.success(financeService.getPaymentVerifyDetails(id));
+    }
+    
     @Operation(summary = "创建收付款记录")
     @PostMapping("/payment")
     public Result<Long> createPayment(@RequestBody FinancePayment payment) {
@@ -51,7 +59,24 @@ public class FinanceController {
         return Result.success(financeService.updatePayment(payment));
     }
     
-    @Operation(summary = "核销收付款记录")
+    @Operation(summary = "分次核销收付款")
+    @PostMapping("/payment/{id}/partial-verify")
+    public Result<Long> partialVerifyPayment(
+            @PathVariable Long id,
+            @RequestBody Map<String, Object> params) {
+        BigDecimal verifyAmount = params.get("verifyAmount") != null ? 
+                new BigDecimal(params.get("verifyAmount").toString()) : null;
+        BigDecimal verifyAmountCny = params.get("verifyAmountCny") != null ? 
+                new BigDecimal(params.get("verifyAmountCny").toString()) : null;
+        BigDecimal exchangeRate = params.get("exchangeRate") != null ? 
+                new BigDecimal(params.get("exchangeRate").toString()) : null;
+        String verifyRemark = (String) params.get("verifyRemark");
+        
+        return Result.success("核销成功", financeService.partialVerifyPayment(
+                id, verifyAmount, verifyAmountCny, exchangeRate, verifyRemark));
+    }
+    
+    @Operation(summary = "全额核销收付款")
     @PostMapping("/payment/{id}/verify")
     public Result<Boolean> verifyPayment(
             @PathVariable Long id,
@@ -176,7 +201,7 @@ public class FinanceController {
         return Result.success(financeService.getProfitById(id));
     }
     
-    @Operation(summary = "计算合同盈亏")
+    @Operation(summary = "计算合同盈亏（自动从采购合同和物流单汇总成本）")
     @PostMapping("/profit/calculate/{contractId}")
     public Result<FinanceProfit> calculateProfit(
             @PathVariable Long contractId,

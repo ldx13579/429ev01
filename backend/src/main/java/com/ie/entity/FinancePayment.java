@@ -38,4 +38,14 @@ public class FinancePayment extends BaseEntity {
     private Long verifyBy;
     private LocalDateTime verifyTime;
     private String verifyRemark;
+    
+    private BigDecimal unverifiedAmount;
+    private BigDecimal unverifiedAmountCny;
+    private BigDecimal verifiedAmount;
+    private BigDecimal verifiedAmountCny;
+    private Integer verifyCount;
+    
+    private BigDecimal invoicedAmount;
+    private BigDecimal invoicedAmountCny;
+    private String invoiceStatus;
 }

@@ -23,6 +23,7 @@ import java.util.List;
 public class FinanceService {
     
     private final FinancePaymentMapper paymentMapper;
+    private final FinancePaymentVerifyDetailMapper verifyDetailMapper;
     private final FinanceVerifyMapper verifyMapper;
     private final FinanceInvoiceMapper invoiceMapper;
     private final FinanceTaxRefundMapper taxRefundMapper;
@@ -30,6 +31,7 @@ public class FinanceService {
     private final FinanceLedgerMapper ledgerMapper;
     private final ContractMapper contractMapper;
     private final ContractGoodsMapper contractGoodsMapper;
+    private final LogisticsShipmentMapper shipmentMapper;
     private final NoGenerator noGenerator;
     
     public PageResult<FinancePayment> getPaymentPage(Long current, Long size, String paymentNo,
@@ -57,6 +59,12 @@ public class FinanceService {
         return payment;
     }
     
+    public List<FinancePaymentVerifyDetail> getPaymentVerifyDetails(Long paymentId) {
+        return verifyDetailMapper.selectList(new LambdaQueryWrapper<FinancePaymentVerifyDetail>()
+                .eq(FinancePaymentVerifyDetail::getPaymentId, paymentId)
+                .orderByDesc(FinancePaymentVerifyDetail::getVerifyTime));
+    }
+    
     @Transactional
     public Long createPayment(FinancePayment payment) {
         payment.setPaymentNo(noGenerator.generatePaymentNo());
@@ -66,6 +74,15 @@ public class FinanceService {
             payment.setAmountCny(payment.getAmount().multiply(payment.getExchangeRate())
                     .setScale(2, RoundingMode.HALF_UP));
         }
+        
+        payment.setUnverifiedAmount(payment.getAmount());
+        payment.setUnverifiedAmountCny(payment.getAmountCny());
+        payment.setVerifiedAmount(BigDecimal.ZERO);
+        payment.setVerifiedAmountCny(BigDecimal.ZERO);
+        payment.setVerifyCount(0);
+        payment.setInvoicedAmount(BigDecimal.ZERO);
+        payment.setInvoicedAmountCny(BigDecimal.ZERO);
+        payment.setInvoiceStatus("PENDING");
         
         paymentMapper.insert(payment);
         
@@ -95,6 +112,81 @@ public class FinanceService {
     }
     
     @Transactional
+    public Long partialVerifyPayment(Long paymentId, BigDecimal verifyAmount, BigDecimal verifyAmountCny, 
+                                      BigDecimal exchangeRate, String verifyRemark) {
+        FinancePayment payment = paymentMapper.selectById(paymentId);
+        if (payment == null) {
+            throw new BusinessException("收付款记录不存在");
+        }
+        
+        if ("VERIFIED".equals(payment.getStatus())) {
+            throw new BusinessException("该记录已完全核销");
+        }
+        
+        if (verifyAmount == null || verifyAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BusinessException("核销金额必须大于0");
+        }
+        
+        if (payment.getUnverifiedAmount() != null && 
+            verifyAmount.compareTo(payment.getUnverifiedAmount()) > 0) {
+            throw new BusinessException("核销金额不能大于未核销余额");
+        }
+        
+        LocalDateTime now = LocalDateTime.now();
+        Long userId = SecurityUtils.getCurrentUserId();
+        String userName = SecurityUtils.getCurrentUserName();
+        
+        if (verifyAmountCny == null && exchangeRate != null) {
+            verifyAmountCny = verifyAmount.multiply(exchangeRate).setScale(2, RoundingMode.HALF_UP);
+        }
+        
+        FinancePaymentVerifyDetail detail = new FinancePaymentVerifyDetail();
+        detail.setPaymentId(paymentId);
+        detail.setPaymentNo(payment.getPaymentNo());
+        detail.setVerifyNo(noGenerator.generateVerifyNo());
+        detail.setCurrency(payment.getCurrency());
+        detail.setVerifyAmount(verifyAmount);
+        detail.setVerifyAmountCny(verifyAmountCny);
+        detail.setExchangeRate(exchangeRate != null ? exchangeRate : payment.getExchangeRate());
+        detail.setVerifyTime(now);
+        detail.setVerifyBy(userId);
+        detail.setVerifyByName(userName);
+        detail.setVerifyRemark(verifyRemark);
+        detail.setStatus("VERIFIED");
+        verifyDetailMapper.insert(detail);
+        
+        BigDecimal newVerifiedAmount = (payment.getVerifiedAmount() != null ? 
+                payment.getVerifiedAmount() : BigDecimal.ZERO).add(verifyAmount);
+        BigDecimal newVerifiedAmountCny = (payment.getVerifiedAmountCny() != null ? 
+                payment.getVerifiedAmountCny() : BigDecimal.ZERO).add(verifyAmountCny);
+        BigDecimal newUnverifiedAmount = (payment.getUnverifiedAmount() != null ? 
+                payment.getUnverifiedAmount() : payment.getAmount()).subtract(verifyAmount);
+        BigDecimal newUnverifiedAmountCny = (payment.getUnverifiedAmountCny() != null ? 
+                payment.getUnverifiedAmountCny() : payment.getAmountCny()).subtract(verifyAmountCny);
+        int newVerifyCount = (payment.getVerifyCount() != null ? payment.getVerifyCount() : 0) + 1;
+        
+        payment.setVerifiedAmount(newVerifiedAmount);
+        payment.setVerifiedAmountCny(newVerifiedAmountCny);
+        payment.setUnverifiedAmount(newUnverifiedAmount);
+        payment.setUnverifiedAmountCny(newUnverifiedAmountCny);
+        payment.setVerifyCount(newVerifyCount);
+        payment.setVerifyBy(userId);
+        payment.setVerifyTime(now);
+        
+        if (newUnverifiedAmount.compareTo(BigDecimal.ZERO) <= 0) {
+            payment.setStatus("VERIFIED");
+        } else {
+            payment.setStatus("PARTIAL");
+        }
+        
+        paymentMapper.updateById(payment);
+        
+        updateLedgerFromPartialVerify(payment, verifyAmount, verifyAmountCny);
+        
+        return detail.getId();
+    }
+    
+    @Transactional
     public boolean verifyPayment(Long id, String verifyRemark) {
         FinancePayment payment = paymentMapper.selectById(id);
         if (payment == null) {
@@ -105,15 +197,8 @@ public class FinanceService {
             throw new BusinessException("该记录已核销");
         }
         
-        payment.setStatus("VERIFIED");
-        payment.setVerifyBy(SecurityUtils.getCurrentUserId());
-        payment.setVerifyTime(LocalDateTime.now());
-        payment.setVerifyRemark(verifyRemark);
-        paymentMapper.updateById(payment);
-        
-        updateLedgerFromPayment(payment);
-        
-        return true;
+        return partialVerifyPayment(id, payment.getUnverifiedAmount(), payment.getUnverifiedAmountCny(), 
+                payment.getExchangeRate(), verifyRemark) != null;
     }
     
     public PageResult<FinanceVerify> getVerifyPage(Long current, Long size, String verifyNo,
@@ -220,9 +305,73 @@ public class FinanceService {
             throw new BusinessException("只有已提交状态可以审批");
         }
         
-        invoice.setStatus(approved ? "APPROVED" : "REJECTED");
+        String newStatus = approved ? "APPROVED" : "REJECTED";
+        invoice.setStatus(newStatus);
         invoiceMapper.updateById(invoice);
+        
+        if (approved && invoice.getContractId() != null) {
+            syncInvoiceToContractAndPayment(invoice);
+        }
+        
         return true;
+    }
+    
+    @Transactional
+    public void syncInvoiceToContractAndPayment(FinanceInvoice invoice) {
+        Long contractId = invoice.getContractId();
+        String contractNo = invoice.getContractNo();
+        BigDecimal invoiceAmount = invoice.getAmount();
+        BigDecimal invoiceTotal = invoice.getTotalAmount();
+        
+        Contract contract = contractMapper.selectById(contractId);
+        if (contract != null) {
+            BigDecimal currentInvoiced = contract.getInvoicedAmount() != null ? 
+                    contract.getInvoicedAmount() : BigDecimal.ZERO;
+            BigDecimal currentInvoicedCny = contract.getInvoicedAmountCny() != null ? 
+                    contract.getInvoicedAmountCny() : BigDecimal.ZERO;
+            
+            contract.setInvoicedAmount(currentInvoiced.add(invoiceAmount));
+            contract.setInvoicedAmountCny(currentInvoicedCny.add(invoiceTotal));
+            contract.setInvoiceStatus("PARTIAL");
+            
+            if (contract.getTotalAmount() != null && 
+                contract.getInvoicedAmount().compareTo(contract.getTotalAmount()) >= 0) {
+                contract.setInvoiceStatus("COMPLETED");
+            }
+            
+            contractMapper.updateById(contract);
+        }
+        
+        List<FinancePayment> payments = paymentMapper.selectList(
+                new LambdaQueryWrapper<FinancePayment>()
+                        .eq(FinancePayment::getContractId, contractId)
+                        .eq(FinancePayment::getPaymentType, "RECEIVE"));
+        
+        for (FinancePayment payment : payments) {
+            if (invoiceAmount.compareTo(BigDecimal.ZERO) <= 0) break;
+            
+            BigDecimal unpaid = payment.getAmount().subtract(
+                    payment.getInvoicedAmount() != null ? payment.getInvoicedAmount() : BigDecimal.ZERO);
+            
+            if (unpaid.compareTo(BigDecimal.ZERO) <= 0) continue;
+            
+            BigDecimal toAssign = invoiceAmount.min(unpaid);
+            
+            payment.setInvoicedAmount((payment.getInvoicedAmount() != null ? 
+                    payment.getInvoicedAmount() : BigDecimal.ZERO).add(toAssign));
+            payment.setInvoicedAmountCny((payment.getInvoicedAmountCny() != null ? 
+                    payment.getInvoicedAmountCny() : BigDecimal.ZERO).add(toAssign));
+            
+            if (payment.getInvoicedAmount().compareTo(payment.getAmount()) >= 0) {
+                payment.setInvoiceStatus("COMPLETED");
+            } else {
+                payment.setInvoiceStatus("PARTIAL");
+            }
+            
+            paymentMapper.updateById(payment);
+            
+            invoiceAmount = invoiceAmount.subtract(toAssign);
+        }
     }
     
     public PageResult<FinanceTaxRefund> getTaxRefundPage(Long current, Long size, String refundNo,
@@ -290,8 +439,42 @@ public class FinanceService {
         if ("REJECTED".equals(status)) {
             taxRefund.setRejectReason(rejectReason);
         }
+        
         taxRefundMapper.updateById(taxRefund);
+        
+        if ("REFUNDED".equals(status) && taxRefund.getContractId() != null) {
+            syncTaxRefundToProfit(taxRefund);
+        }
+        
         return true;
+    }
+    
+    @Transactional
+    public void syncTaxRefundToProfit(FinanceTaxRefund taxRefund) {
+        Long contractId = taxRefund.getContractId();
+        BigDecimal refundAmount = taxRefund.getRefundAmount() != null ? 
+                taxRefund.getRefundAmount() : BigDecimal.ZERO;
+        
+        Contract contract = contractMapper.selectById(contractId);
+        if (contract != null) {
+            contract.setTaxRefundStatus("COMPLETED");
+            contract.setTaxRefundAmount((contract.getTaxRefundAmount() != null ? 
+                    contract.getTaxRefundAmount() : BigDecimal.ZERO).add(refundAmount));
+            contractMapper.updateById(contract);
+        }
+        
+        FinanceProfit profit = profitMapper.selectOne(
+                new LambdaQueryWrapper<FinanceProfit>().eq(FinanceProfit::getContractId, contractId));
+        
+        if (profit != null) {
+            profit.setTaxRefund((profit.getTaxRefund() != null ? 
+                    profit.getTaxRefund() : BigDecimal.ZERO).add(refundAmount));
+            
+            recalculateProfit(profit);
+            profitMapper.updateById(profit);
+        } else {
+            calculateProfit(contractId, null);
+        }
     }
     
     public PageResult<FinanceProfit> getProfitPage(Long current, Long size, String contractNo, String contractType) {
@@ -344,34 +527,91 @@ public class FinanceService {
             profit.setSalesAmountCny(totalAmount.multiply(exchangeRate).setScale(2, RoundingMode.HALF_UP));
         }
         
-        if (profit.getCostAmount() == null) {
-            profit.setCostAmount(BigDecimal.ZERO);
-        }
-        if (profit.getCostAmountCny() == null) {
-            profit.setCostAmountCny(BigDecimal.ZERO);
-        }
-        if (profit.getFreight() == null) {
-            profit.setFreight(BigDecimal.ZERO);
-        }
-        if (profit.getInsurance() == null) {
-            profit.setInsurance(BigDecimal.ZERO);
-        }
-        if (profit.getOtherExpenses() == null) {
-            profit.setOtherExpenses(BigDecimal.ZERO);
-        }
-        if (profit.getTaxAmount() == null) {
-            profit.setTaxAmount(BigDecimal.ZERO);
-        }
-        if (profit.getTaxRefund() == null) {
-            profit.setTaxRefund(BigDecimal.ZERO);
-        }
-        if (profit.getExchangeGain() == null) {
-            profit.setExchangeGain(BigDecimal.ZERO);
-        }
-        if (profit.getExchangeLoss() == null) {
-            profit.setExchangeLoss(BigDecimal.ZERO);
+        aggregateCostsFromContractAndShipment(profit, contract, exchangeRate);
+        
+        if (profit.getCostAmount() == null) profit.setCostAmount(BigDecimal.ZERO);
+        if (profit.getCostAmountCny() == null) profit.setCostAmountCny(BigDecimal.ZERO);
+        if (profit.getFreight() == null) profit.setFreight(BigDecimal.ZERO);
+        if (profit.getInsurance() == null) profit.setInsurance(BigDecimal.ZERO);
+        if (profit.getOtherExpenses() == null) profit.setOtherExpenses(BigDecimal.ZERO);
+        if (profit.getTaxAmount() == null) profit.setTaxAmount(BigDecimal.ZERO);
+        if (profit.getTaxRefund() == null) profit.setTaxRefund(BigDecimal.ZERO);
+        if (profit.getExchangeGain() == null) profit.setExchangeGain(BigDecimal.ZERO);
+        if (profit.getExchangeLoss() == null) profit.setExchangeLoss(BigDecimal.ZERO);
+        
+        recalculateProfit(profit);
+        
+        profit.setStatus("CALCULATED");
+        
+        if (existProfit != null) {
+            profitMapper.updateById(profit);
+        } else {
+            profitMapper.insert(profit);
         }
         
+        return profit;
+    }
+    
+    private void aggregateCostsFromContractAndShipment(FinanceProfit profit, Contract contract, BigDecimal exchangeRate) {
+        if (contract.getCostAmount() != null) {
+            profit.setCostAmount(contract.getCostAmount());
+        }
+        if (contract.getCostAmountCny() != null) {
+            profit.setCostAmountCny(contract.getCostAmountCny());
+        }
+        
+        List<LogisticsShipment> shipments = shipmentMapper.selectList(
+                new LambdaQueryWrapper<LogisticsShipment>()
+                        .eq(LogisticsShipment::getContractId, contract.getId()));
+        
+        BigDecimal totalFreight = BigDecimal.ZERO;
+        BigDecimal totalInsurance = BigDecimal.ZERO;
+        BigDecimal totalOtherFees = BigDecimal.ZERO;
+        
+        for (LogisticsShipment shipment : shipments) {
+            if (shipment.getFreight() != null) {
+                if (shipment.getFreightCny() != null) {
+                    totalFreight = totalFreight.add(shipment.getFreightCny());
+                } else if (exchangeRate != null && shipment.getCostExchangeRate() != null) {
+                    totalFreight = totalFreight.add(shipment.getFreight().multiply(
+                            shipment.getCostExchangeRate() != null ? shipment.getCostExchangeRate() : exchangeRate
+                    ).setScale(2, RoundingMode.HALF_UP));
+                }
+            }
+            
+            if (shipment.getInsurance() != null) {
+                if (shipment.getInsuranceCny() != null) {
+                    totalInsurance = totalInsurance.add(shipment.getInsuranceCny());
+                } else if (exchangeRate != null) {
+                    totalInsurance = totalInsurance.add(shipment.getInsurance().multiply(
+                            shipment.getCostExchangeRate() != null ? shipment.getCostExchangeRate() : exchangeRate
+                    ).setScale(2, RoundingMode.HALF_UP));
+                }
+            }
+            
+            if (shipment.getOtherFees() != null) {
+                if (shipment.getOtherFeesCny() != null) {
+                    totalOtherFees = totalOtherFees.add(shipment.getOtherFeesCny());
+                } else if (exchangeRate != null) {
+                    totalOtherFees = totalOtherFees.add(shipment.getOtherFees().multiply(
+                            shipment.getCostExchangeRate() != null ? shipment.getCostExchangeRate() : exchangeRate
+                    ).setScale(2, RoundingMode.HALF_UP));
+                }
+            }
+        }
+        
+        if (totalFreight.compareTo(BigDecimal.ZERO) > 0) {
+            profit.setFreight(totalFreight);
+        }
+        if (totalInsurance.compareTo(BigDecimal.ZERO) > 0) {
+            profit.setInsurance(totalInsurance);
+        }
+        if (totalOtherFees.compareTo(BigDecimal.ZERO) > 0) {
+            profit.setOtherExpenses(totalOtherFees);
+        }
+    }
+    
+    private void recalculateProfit(FinanceProfit profit) {
         BigDecimal totalExpenses = profit.getCostAmountCny()
                 .add(profit.getFreight())
                 .add(profit.getInsurance())
@@ -391,16 +631,6 @@ public class FinanceService {
         } else {
             profit.setProfitMargin(BigDecimal.ZERO);
         }
-        
-        profit.setStatus("CALCULATED");
-        
-        if (existProfit != null) {
-            profitMapper.updateById(profit);
-        } else {
-            profitMapper.insert(profit);
-        }
-        
-        return profit;
     }
     
     public PageResult<FinanceLedger> getLedgerPage(Long current, Long size, String ledgerNo,
@@ -458,6 +688,36 @@ public class FinanceService {
             ledger.setUnpaidAmount(BigDecimal.ZERO);
             ledger.setStatus("COMPLETED");
             ledgerMapper.updateById(ledger);
+        }
+    }
+    
+    private void updateLedgerFromPartialVerify(FinancePayment payment, BigDecimal verifyAmount, BigDecimal verifyAmountCny) {
+        List<FinanceLedger> ledgers = ledgerMapper.selectList(
+                new LambdaQueryWrapper<FinanceLedger>()
+                        .eq(FinanceLedger::getContractId, payment.getContractId())
+                        .eq(FinanceLedger::getBusinessType, "PAYMENT"));
+        
+        for (FinanceLedger ledger : ledgers) {
+            if (verifyAmount.compareTo(BigDecimal.ZERO) <= 0) break;
+            
+            BigDecimal unpaid = ledger.getUnpaidAmount() != null ? ledger.getUnpaidAmount() : ledger.getAmount();
+            if (unpaid.compareTo(BigDecimal.ZERO) <= 0) continue;
+            
+            BigDecimal toAssign = verifyAmount.min(unpaid);
+            
+            ledger.setPaidAmount((ledger.getPaidAmount() != null ? 
+                    ledger.getPaidAmount() : BigDecimal.ZERO).add(toAssign));
+            ledger.setUnpaidAmount(unpaid.subtract(toAssign));
+            
+            if (ledger.getUnpaidAmount().compareTo(BigDecimal.ZERO) <= 0) {
+                ledger.setStatus("COMPLETED");
+            } else {
+                ledger.setStatus("PARTIAL");
+            }
+            
+            ledgerMapper.updateById(ledger);
+            
+            verifyAmount = verifyAmount.subtract(toAssign);
         }
     }
 }

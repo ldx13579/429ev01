@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 
@@ -47,4 +48,15 @@ public class LogisticsShipment extends BaseEntity {
     private String alertType;
     
     private String remark;
+    
+    private BigDecimal freight;
+    private BigDecimal freightCny;
+    private BigDecimal insurance;
+    private BigDecimal insuranceCny;
+    private BigDecimal otherFees;
+    private BigDecimal otherFeesCny;
+    private BigDecimal totalFees;
+    private BigDecimal totalFeesCny;
+    private String costCurrency;
+    private BigDecimal costExchangeRate;
 }
