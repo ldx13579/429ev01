@@ -4,14 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.ie.common.BusinessException;
 import com.ie.common.PageResult;
-import com.ie.entity.Contract;
-import com.ie.entity.ContractApproval;
-import com.ie.entity.ContractChange;
-import com.ie.entity.ContractGoods;
-import com.ie.mapper.ContractApprovalMapper;
-import com.ie.mapper.ContractChangeMapper;
-import com.ie.mapper.ContractGoodsMapper;
-import com.ie.mapper.ContractMapper;
+import com.ie.entity.*;
+import com.ie.mapper.*;
 import com.ie.utils.NoGenerator;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -28,6 +22,7 @@ public class ContractService {
     private final ContractMapper contractMapper;
     private final ContractGoodsMapper contractGoodsMapper;
     private final ContractChangeMapper contractChangeMapper;
+    private final ContractChangeGoodsMapper contractChangeGoodsMapper;
     private final ContractApprovalMapper contractApprovalMapper;
     private final NoGenerator noGenerator;
     
@@ -131,7 +126,7 @@ public class ContractService {
     }
     
     @Transactional
-    public boolean approveContract(Long id, Boolean approved, String remark, Long approverId) {
+    public boolean approveContract(Long id, Boolean approved, String remark, Long approverId, String approverName) {
         Contract contract = contractMapper.selectById(id);
         if (contract == null) {
             throw new BusinessException("合同不存在");
@@ -141,12 +136,26 @@ public class ContractService {
             throw new BusinessException("只有待审批状态的合同可以审批");
         }
         
+        LocalDateTime now = LocalDateTime.now();
+        
+        ContractApproval approval = new ContractApproval();
+        approval.setContractId(id);
+        approval.setContractNo(contract.getContractNo());
+        approval.setApprovalLevel(1);
+        approval.setApproverId(approverId);
+        approval.setApproverName(approverName);
+        approval.setApprovalStatus(approved ? "APPROVED" : "REJECTED");
+        approval.setApprovalRemark(remark);
+        approval.setApprovalTime(now);
+        approval.setSort(1);
+        contractApprovalMapper.insert(approval);
+        
         if (approved) {
             contract.setStatus("APPROVED");
         } else {
             contract.setStatus("REJECTED");
         }
-        contract.setApproveTime(LocalDateTime.now());
+        contract.setApproveTime(now);
         contract.setApproveBy(approverId);
         contract.setApproveRemark(remark);
         contractMapper.updateById(contract);
@@ -172,7 +181,7 @@ public class ContractService {
     }
     
     @Transactional
-    public Long changeContract(Long id, ContractChange change, List<ContractGoods> newGoodsList) {
+    public Long changeContract(Long id, ContractChange change, List<ContractChangeGoods> newGoodsList, Contract updatedContract) {
         Contract contract = contractMapper.selectById(id);
         if (contract == null) {
             throw new BusinessException("合同不存在");
@@ -190,15 +199,114 @@ public class ContractService {
         change.setSubmitTime(LocalDateTime.now());
         contractChangeMapper.insert(change);
         
+        if (newGoodsList != null && !newGoodsList.isEmpty()) {
+            int goodsNo = 1;
+            for (ContractChangeGoods goods : newGoodsList) {
+                goods.setContractChangeId(change.getId());
+                goods.setContractId(id);
+                goods.setContractNo(contract.getContractNo());
+                goods.setGoodsNo(goodsNo++);
+                contractChangeGoodsMapper.insert(goods);
+            }
+        }
+        
         contract.setStatus("CHANGE_PENDING");
         contractMapper.updateById(contract);
         
         return change.getId();
     }
     
+    public List<ContractChangeGoods> getChangeGoods(Long changeId) {
+        return contractChangeGoodsMapper.selectList(new LambdaQueryWrapper<ContractChangeGoods>()
+                .eq(ContractChangeGoods::getContractChangeId, changeId)
+                .orderByAsc(ContractChangeGoods::getGoodsNo));
+    }
+    
+    @Transactional
+    public boolean approveContractChange(Long changeId, Boolean approved, String remark, Long approverId, String approverName) {
+        ContractChange change = contractChangeMapper.selectById(changeId);
+        if (change == null) {
+            throw new BusinessException("变更记录不存在");
+        }
+        
+        if (!"PENDING_APPROVAL".equals(change.getStatus())) {
+            throw new BusinessException("该变更已处理");
+        }
+        
+        Contract contract = contractMapper.selectById(change.getContractId());
+        if (contract == null) {
+            throw new BusinessException("合同不存在");
+        }
+        
+        LocalDateTime now = LocalDateTime.now();
+        
+        ContractApproval approval = new ContractApproval();
+        approval.setContractId(change.getContractId());
+        approval.setContractNo(change.getContractNo());
+        approval.setApprovalLevel(1);
+        approval.setApproverId(approverId);
+        approval.setApproverName(approverName);
+        approval.setApprovalStatus(approved ? "APPROVED" : "REJECTED");
+        approval.setApprovalRemark(remark);
+        approval.setApprovalTime(now);
+        approval.setSort(1);
+        contractApprovalMapper.insert(approval);
+        
+        change.setStatus(approved ? "APPROVED" : "REJECTED");
+        change.setApproveTime(now);
+        change.setApproveBy(approverId);
+        change.setApproveRemark(remark);
+        contractChangeMapper.updateById(change);
+        
+        if (approved) {
+            contract.setVersion(change.getAfterVersion());
+            contract.setStatus("APPROVED");
+            contractMapper.updateById(contract);
+            
+            List<ContractChangeGoods> changeGoodsList = contractChangeGoodsMapper.selectList(
+                    new LambdaQueryWrapper<ContractChangeGoods>()
+                            .eq(ContractChangeGoods::getContractChangeId, changeId)
+                            .orderByAsc(ContractChangeGoods::getGoodsNo));
+            
+            if (!changeGoodsList.isEmpty()) {
+                contractGoodsMapper.delete(new LambdaQueryWrapper<ContractGoods>()
+                        .eq(ContractGoods::getContractId, contract.getId()));
+                
+                for (ContractChangeGoods changeGoods : changeGoodsList) {
+                    ContractGoods newGoods = new ContractGoods();
+                    newGoods.setContractId(contract.getId());
+                    newGoods.setContractNo(contract.getContractNo());
+                    newGoods.setGoodsNo(changeGoods.getGoodsNo());
+                    newGoods.setGoodsName(changeGoods.getGoodsName());
+                    newGoods.setGoodsNameEn(changeGoods.getGoodsNameEn());
+                    newGoods.setGoodsSpec(changeGoods.getGoodsSpec());
+                    newGoods.setHsCode(changeGoods.getHsCode());
+                    newGoods.setUnit(changeGoods.getUnit());
+                    newGoods.setQuantity(changeGoods.getQuantity());
+                    newGoods.setUnitPrice(changeGoods.getUnitPrice());
+                    newGoods.setTotalAmount(changeGoods.getTotalAmount());
+                    newGoods.setCurrency(changeGoods.getCurrency());
+                    newGoods.setOriginCountry(changeGoods.getOriginCountry());
+                    newGoods.setDestinationCountry(changeGoods.getDestinationCountry());
+                    newGoods.setRemark(changeGoods.getRemark());
+                    contractGoodsMapper.insert(newGoods);
+                }
+            }
+        } else {
+            contract.setStatus("APPROVED");
+            contractMapper.updateById(contract);
+        }
+        
+        return true;
+    }
+    
     public List<ContractChange> getContractChanges(Long contractId) {
         return contractChangeMapper.selectList(new LambdaQueryWrapper<ContractChange>()
                 .eq(ContractChange::getContractId, contractId)
                 .orderByDesc(ContractChange::getCreateTime));
+    }
+    
+    public ContractChange getChangeById(Long changeId) {
+        return contractChangeMapper.selectById(changeId);
     }
 }

@@ -168,6 +168,34 @@ CREATE TABLE IF NOT EXISTS contract_change (
     KEY idx_contract_id (contract_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='合同变更记录表';
 
+-- 合同变更商品临时表（变更审批通过前商品暂存于此）
+CREATE TABLE IF NOT EXISTS contract_change_goods (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    contract_change_id BIGINT NOT NULL COMMENT '变更记录ID',
+    contract_id BIGINT NOT NULL COMMENT '合同ID',
+    contract_no VARCHAR(50) COMMENT '合同编号',
+    goods_no INT COMMENT '商品序号',
+    goods_name VARCHAR(200) COMMENT '商品名称',
+    goods_name_en VARCHAR(200) COMMENT '商品英文名称',
+    goods_spec VARCHAR(200) COMMENT '商品规格',
+    hs_code VARCHAR(20) COMMENT 'HS编码',
+    unit VARCHAR(20) COMMENT '计量单位',
+    quantity DECIMAL(18,4) COMMENT '数量',
+    unit_price DECIMAL(18,4) COMMENT '单价',
+    total_amount DECIMAL(18,2) COMMENT '总金额',
+    currency VARCHAR(10) COMMENT '货币',
+    origin_country VARCHAR(50) COMMENT '原产国',
+    destination_country VARCHAR(50) COMMENT '目的国',
+    remark VARCHAR(500) COMMENT '备注',
+    create_by BIGINT COMMENT '创建人',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_by BIGINT COMMENT '更新人',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    KEY idx_contract_change_id (contract_change_id),
+    KEY idx_contract_id (contract_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='合同变更商品临时表';
+
 -- 合同审批记录表
 CREATE TABLE IF NOT EXISTS contract_approval (
     id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',

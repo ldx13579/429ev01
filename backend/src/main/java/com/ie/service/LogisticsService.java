@@ -193,6 +193,15 @@ public class LogisticsService {
     
     private void createAlert(Long shipmentId, String alertType, String alertLevel, 
                              String alertTitle, String alertContent) {
+        LogisticsAlert existingAlert = alertMapper.selectOne(new LambdaQueryWrapper<LogisticsAlert>()
+                .eq(LogisticsAlert::getShipmentId, shipmentId)
+                .eq(LogisticsAlert::getAlertType, alertType)
+                .eq(LogisticsAlert::getStatus, "PENDING"));
+        
+        if (existingAlert != null) {
+            return;
+        }
+        
         LogisticsShipment shipment = shipmentMapper.selectById(shipmentId);
         
         LogisticsAlert alert = new LogisticsAlert();

@@ -2,9 +2,7 @@ package com.ie.controller;
 
 import com.ie.common.PageResult;
 import com.ie.common.Result;
-import com.ie.entity.Contract;
-import com.ie.entity.ContractChange;
-import com.ie.entity.ContractGoods;
+import com.ie.entity.*;
 import com.ie.service.ContractService;
 import com.ie.utils.SecurityUtils;
 import io.swagger.v3.oas.annotations.Operation;
@@ -12,7 +10,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.*;
 
-import java.util.HashMap;
+import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
@@ -83,7 +81,8 @@ public class ContractController {
             @RequestParam Boolean approved,
             @RequestParam(required = false) String remark) {
         Long userId = SecurityUtils.getCurrentUserId();
-        return Result.success(contractService.approveContract(id, approved, remark, userId));
+        String userName = SecurityUtils.getCurrentUserName();
+        return Result.success(contractService.approveContract(id, approved, remark, userId, userName));
     }
     
     @Operation(summary = "归档合同")
@@ -104,15 +103,36 @@ public class ContractController {
         
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> goodsListMap = (List<Map<String, Object>>) params.get("newGoodsList");
-        List<ContractGoods> newGoodsList = convertToContractGoodsList(goodsListMap);
+        List<ContractChangeGoods> newGoodsList = convertToContractChangeGoodsList(goodsListMap);
         
-        return Result.success(contractService.changeContract(id, change, newGoodsList));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> updatedContractMap = (Map<String, Object>) params.get("updatedContract");
+        Contract updatedContract = updatedContractMap != null ? convertToContract(updatedContractMap) : null;
+        
+        return Result.success(contractService.changeContract(id, change, newGoodsList, updatedContract));
     }
     
     @Operation(summary = "查询合同变更记录")
     @GetMapping("/{id}/changes")
     public Result<List<ContractChange>> getContractChanges(@PathVariable Long id) {
         return Result.success(contractService.getContractChanges(id));
+    }
+    
+    @Operation(summary = "查询变更商品明细")
+    @GetMapping("/change/{changeId}/goods")
+    public Result<List<ContractChangeGoods>> getChangeGoods(@PathVariable Long changeId) {
+        return Result.success(contractService.getChangeGoods(changeId));
+    }
+    
+    @Operation(summary = "审批合同变更")
+    @PostMapping("/change/{changeId}/approve")
+    public Result<Boolean> approveContractChange(
+            @PathVariable Long changeId,
+            @RequestParam Boolean approved,
+            @RequestParam(required = false) String remark) {
+        Long userId = SecurityUtils.getCurrentUserId();
+        String userName = SecurityUtils.getCurrentUserName();
+        return Result.success(contractService.approveContractChange(changeId, approved, remark, userId, userName));
     }
     
     private Contract convertToContract(Map<String, Object> params) {
@@ -165,13 +185,47 @@ public class ContractController {
         goods.setCurrency((String) params.get("currency"));
         
         if (params.get("quantity") != null) {
-            goods.setQuantity(new java.math.BigDecimal(params.get("quantity").toString()));
+            goods.setQuantity(new BigDecimal(params.get("quantity").toString()));
         }
         if (params.get("unitPrice") != null) {
-            goods.setUnitPrice(new java.math.BigDecimal(params.get("unitPrice").toString()));
+            goods.setUnitPrice(new BigDecimal(params.get("unitPrice").toString()));
         }
         if (params.get("totalAmount") != null) {
-            goods.setTotalAmount(new java.math.BigDecimal(params.get("totalAmount").toString()));
+            goods.setTotalAmount(new BigDecimal(params.get("totalAmount").toString()));
+        }
+        
+        return goods;
+    }
+    
+    private List<ContractChangeGoods> convertToContractChangeGoodsList(List<Map<String, Object>> goodsListMap) {
+        if (goodsListMap == null) {
+            return null;
+        }
+        return goodsListMap.stream().map(this::convertToContractChangeGoods).toList();
+    }
+    
+    private ContractChangeGoods convertToContractChangeGoods(Map<String, Object> params) {
+        ContractChangeGoods goods = new ContractChangeGoods();
+        if (params.get("id") != null) {
+            goods.setId(Long.valueOf(params.get("id").toString()));
+        }
+        goods.setGoodsName((String) params.get("goodsName"));
+        goods.setGoodsNameEn((String) params.get("goodsNameEn"));
+        goods.setGoodsSpec((String) params.get("goodsSpec"));
+        goods.setHsCode((String) params.get("hsCode"));
+        goods.setUnit((String) params.get("unit"));
+        goods.setOriginCountry((String) params.get("originCountry"));
+        goods.setDestinationCountry((String) params.get("destinationCountry"));
+        goods.setCurrency((String) params.get("currency"));
+        
+        if (params.get("quantity") != null) {
+            goods.setQuantity(new BigDecimal(params.get("quantity").toString()));
+        }
+        if (params.get("unitPrice") != null) {
+            goods.setUnitPrice(new BigDecimal(params.get("unitPrice").toString()));
+        }
+        if (params.get("totalAmount") != null) {
+            goods.setTotalAmount(new BigDecimal(params.get("totalAmount").toString()));
         }
         
         return goods;
