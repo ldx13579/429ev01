@@ -45,3 +45,32 @@ knife4j:
   enable: true
   setting:
     language: zh_cn
+
+mail:
+  smtp:
+    host: smtp.qq.com
+    port: 587
+    username: your-email@qq.com
+    password: your-email-password
+    from: your-email@qq.com
+    from-name: 进出口管理系统
+    ssl-enabled: false
+    start-tls-enabled: true
+    to: recipient@example.com
+    cc: cc@example.com
+
+wechat:
+  webhook:
+    url: https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=your-webhook-key
+    secret-key: your-secret-key
+    mentioned-list: userid1,userid2
+    mentioned-mobile-list: 13800138000,13900139000
+
+notification:
+  enabled: true
+  exchange-alert:
+    enabled: true
+    channels: WECHAT,EMAIL
+  risk-scan:
+    enabled: true
+    channels: WECHAT,EMAIL

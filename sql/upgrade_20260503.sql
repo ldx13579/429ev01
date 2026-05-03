@@ -440,3 +440,191 @@ INSERT INTO exchange_rate_config (currency, currency_name, warning_threshold_per
 ('GBP', '英镑', 1.0000, 2.0000, 9.0000, 8.7000, 9.3000, 'WARNING', 'ACTIVE'),
 ('JPY', '日元', 1.0000, 2.0000, 0.0500, 0.0480, 0.0520, 'WARNING', 'ACTIVE'),
 ('AUD', '澳元', 1.0000, 2.0000, 4.7000, 4.5000, 4.9000, 'WARNING', 'ACTIVE');
+
+-- ============================================
+-- 通知配置与记录
+-- ============================================
+
+-- 通知配置表
+CREATE TABLE IF NOT EXISTS notification_config (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    config_name VARCHAR(100) COMMENT '配置名称',
+    notify_type VARCHAR(50) COMMENT '通知类型：EXCHANGE_ALERT汇率预警，RISK_SCAN风险扫描',
+    platform VARCHAR(50) COMMENT '推送平台：WECHAT企业微信，EMAIL邮件，DINGTALK钉钉',
+    
+    wechat_webhook_url VARCHAR(500) COMMENT '企业微信Webhook地址',
+    wechat_secret_key VARCHAR(200) COMMENT '企业微信签名密钥',
+    wechat_mentioned_list VARCHAR(500) COMMENT '@用户列表（userid）',
+    wechat_mentioned_mobile_list VARCHAR(500) COMMENT '@用户列表（手机号）',
+    
+    smtp_host VARCHAR(100) COMMENT 'SMTP服务器地址',
+    smtp_port INT COMMENT 'SMTP端口',
+    smtp_username VARCHAR(100) COMMENT 'SMTP用户名',
+    smtp_password VARCHAR(200) COMMENT 'SMTP密码',
+    smtp_from VARCHAR(100) COMMENT '发件人邮箱',
+    smtp_from_name VARCHAR(100) COMMENT '发件人名称',
+    smtp_ssl_enabled TINYINT DEFAULT 0 COMMENT '是否启用SSL',
+    smtp_start_tls_enabled TINYINT DEFAULT 1 COMMENT '是否启用STARTTLS',
+    smtp_to VARCHAR(500) COMMENT '收件人邮箱',
+    smtp_cc VARCHAR(500) COMMENT '抄送人邮箱',
+    smtp_bcc VARCHAR(500) COMMENT '密送人邮箱',
+    
+    dingtalk_webhook_url VARCHAR(500) COMMENT '钉钉Webhook地址',
+    dingtalk_secret_key VARCHAR(200) COMMENT '钉钉签名密钥',
+    dingtalk_at_mobiles VARCHAR(500) COMMENT '@手机号列表',
+    dingtalk_at_user_ids VARCHAR(500) COMMENT '@用户ID列表',
+    dingtalk_at_all TINYINT DEFAULT 0 COMMENT '是否@所有人',
+    
+    status VARCHAR(20) DEFAULT 'ACTIVE' COMMENT '状态',
+    is_default TINYINT DEFAULT 0 COMMENT '是否默认配置',
+    remark VARCHAR(500) COMMENT '备注',
+    
+    create_by BIGINT COMMENT '创建人',
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_by BIGINT COMMENT '更新人',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    deleted INT DEFAULT 0 COMMENT '逻辑删除',
+    
+    KEY idx_notify_type (notify_type),
+    KEY idx_platform (platform)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='通知配置表';
+
+-- 通知记录表
+CREATE TABLE IF NOT EXISTS notification_record (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    notify_no VARCHAR(50) COMMENT '通知编号',
+    
+    notify_type VARCHAR(50) COMMENT '通知类型',
+    platform VARCHAR(50) COMMENT '推送平台',
+    
+    business_type VARCHAR(50) COMMENT '业务类型',
+    business_id BIGINT COMMENT '业务ID',
+    business_no VARCHAR(50) COMMENT '业务编号',
+    
+    title VARCHAR(200) COMMENT '标题',
+    content TEXT COMMENT '内容',
+    
+    receivers VARCHAR(500) COMMENT '接收人',
+    cc_receivers VARCHAR(500) COMMENT '抄送接收人',
+    
+    request_params TEXT COMMENT '请求参数',
+    response_result TEXT COMMENT '响应结果',
+    
+    status VARCHAR(20) COMMENT '状态：PENDING待发送，SUCCESS发送成功，FAILED发送失败',
+    error_message TEXT COMMENT '错误信息',
+    retry_count INT DEFAULT 0 COMMENT '重试次数',
+    
+    sent_time DATETIME COMMENT '发送时间',
+    next_retry_time DATETIME COMMENT '下次重试时间',
+    
+    remark VARCHAR(500) COMMENT '备注',
+    
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    
+    KEY idx_notify_type (notify_type),
+    KEY idx_platform (platform),
+    KEY idx_status (status),
+    KEY idx_business_id (business_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='通知记录表';
+
+-- ============================================
+-- 风险评估
+-- ============================================
+
+-- 风险评估表
+CREATE TABLE IF NOT EXISTS risk_assessment (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT COMMENT '主键ID',
+    assessment_no VARCHAR(50) COMMENT '评估编号',
+    
+    assessment_type VARCHAR(50) COMMENT '评估类型：MANUAL手动，AUTO自动',
+    
+    contract_id BIGINT COMMENT '合同ID',
+    contract_no VARCHAR(50) COMMENT '合同编号',
+    contract_name VARCHAR(200) COMMENT '合同名称',
+    
+    currency VARCHAR(10) COMMENT '货币',
+    currency_name VARCHAR(50) COMMENT '货币名称',
+    
+    contract_amount DECIMAL(18,2) COMMENT '合同金额',
+    contract_amount_cny DECIMAL(18,2) COMMENT '合同金额(人民币)',
+    
+    received_amount DECIMAL(18,2) COMMENT '已收款金额',
+    received_amount_cny DECIMAL(18,2) COMMENT '已收款金额(人民币)',
+    
+    remaining_amount DECIMAL(18,2) COMMENT '剩余金额',
+    remaining_amount_cny DECIMAL(18,2) COMMENT '剩余金额(人民币)',
+    
+    current_rate DECIMAL(18,6) COMMENT '当前汇率',
+    contract_rate DECIMAL(18,6) COMMENT '合同汇率',
+    
+    rate_difference DECIMAL(18,6) COMMENT '汇率差',
+    
+    lock_id BIGINT COMMENT '锁汇申请ID',
+    lock_no VARCHAR(50) COMMENT '锁汇编号',
+    lock_amount DECIMAL(18,2) COMMENT '锁汇金额',
+    lock_rate DECIMAL(18,6) COMMENT '锁汇汇率',
+    lock_cost DECIMAL(18,2) COMMENT '锁汇成本',
+    
+    unrealized_profit_loss DECIMAL(18,2) COMMENT '未实现损益',
+    profit_loss_type VARCHAR(20) COMMENT '损益类型：PROFIT盈利，LOSS亏损',
+    
+    risk_score DECIMAL(10,2) COMMENT '风险评分(0-100)',
+    risk_level VARCHAR(20) COMMENT '风险等级：LOW低，MEDIUM中，HIGH高',
+    
+    assessment_status VARCHAR(20) COMMENT '评估状态',
+    assessment_result VARCHAR(50) COMMENT '评估结果',
+    suggest_action VARCHAR(1000) COMMENT '建议措施',
+    
+    handler VARCHAR(50) COMMENT '处理人',
+    handler_id BIGINT COMMENT '处理人ID',
+    handle_time DATETIME COMMENT '处理时间',
+    
+    remark VARCHAR(500) COMMENT '备注',
+    
+    create_time DATETIME DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    update_time DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    
+    KEY idx_contract_id (contract_id),
+    KEY idx_risk_level (risk_level)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='风险评估表';
+
+-- ============================================
+-- 初始化通知配置示例
+-- ============================================
+
+-- 汇率预警 - 企业微信配置
+INSERT INTO notification_config (config_name, notify_type, platform, is_default, status) VALUES
+('汇率预警-企业微信', 'EXCHANGE_ALERT', 'WECHAT', 1, 'ACTIVE');
+
+-- 汇率预警 - 邮件配置
+INSERT INTO notification_config (config_name, notify_type, platform, is_default, status) VALUES
+('汇率预警-邮件', 'EXCHANGE_ALERT', 'EMAIL', 1, 'ACTIVE');
+
+-- 风险扫描 - 企业微信配置
+INSERT INTO notification_config (config_name, notify_type, platform, is_default, status) VALUES
+('风险扫描-企业微信', 'RISK_SCAN', 'WECHAT', 1, 'ACTIVE');
+
+-- 风险扫描 - 邮件配置
+INSERT INTO notification_config (config_name, notify_type, platform, is_default, status) VALUES
+('风险扫描-邮件', 'RISK_SCAN', 'EMAIL', 1, 'ACTIVE');
+
+-- ============================================
+-- 补充更多敏感词
+-- ============================================
+
+INSERT INTO regulation_sensitive_word (country_id, word_type, sensitive_word, sensitive_word_en, match_scope, risk_level, risk_description, suggest_action, suggest_replacement, status) VALUES
+(1, 'POLITICAL', '西藏', 'Tibet', 'ALL', 'HIGH', '敏感政治用语，涉及主权问题', '请使用"中国西藏自治区"表述', '中国西藏自治区', 'ACTIVE'),
+(1, 'POLITICAL', '新疆', 'Xinjiang', 'ALL', 'HIGH', '敏感政治用语，涉及主权问题', '请使用"中国新疆维吾尔自治区"表述', '中国新疆维吾尔自治区', 'ACTIVE'),
+(1, 'POLITICAL', '南海', 'South China Sea', 'ALL', 'MEDIUM', '敏感区域名称', '请谨慎使用，避免政治表述', null, 'ACTIVE'),
+(1, 'DOCUMENT', '原产地证', 'Certificate of Origin', 'INVOICE', 'LOW', '建议确认原产地证是否齐全', '请确认是否已准备好原产地证', null, 'ACTIVE'),
+(2, 'LABELING', 'CE认证', 'CE Marking', 'INVOICE', 'MEDIUM', '欧盟市场强制认证要求', '请确认产品是否有有效CE认证', null, 'ACTIVE'),
+(2, 'LABELING', 'RoHS', 'RoHS', 'INVOICE', 'MEDIUM', '欧盟有害物质限制要求', '请确认产品符合RoHS标准', null, 'ACTIVE'),
+(2, 'LABELING', 'REACH', 'REACH', 'INVOICE', 'MEDIUM', '欧盟化学品注册要求', '请确认产品符合REACH法规', null, 'ACTIVE'),
+(5, 'QUARANTINE', '木制品', 'Wooden Products', 'PACKING_LIST', 'HIGH', '澳大利亚对木制品检疫要求严格', '请提供熏蒸证明或使用非木质包装', null, 'ACTIVE'),
+(5, 'QUARANTINE', '木质包装', 'Wooden Packaging', 'PACKING_LIST', 'HIGH', '澳大利亚要求木质包装必须熏蒸', '请提供IPPC熏蒸证明', null, 'ACTIVE'),
+(1, 'PRODUCT', '食品', 'Food', 'INVOICE', 'MEDIUM', '食品类商品需要FDA认证', '请确认是否有FDA认证文件', null, 'ACTIVE'),
+(1, 'PRODUCT', '药品', 'Medicine', 'INVOICE', 'HIGH', '药品出口需要特殊许可', '请确认是否有相关出口许可', null, 'ACTIVE'),
+(1, 'PRODUCT', '医疗器械', 'Medical Device', 'INVOICE', 'HIGH', '医疗器械需要FDA认证', '请确认是否有FDA 510(k)或PMA', null, 'ACTIVE'),
+(7, 'CERTIFICATION', 'KC认证', 'KC Certification', 'INVOICE', 'MEDIUM', '韩国市场强制认证要求', '请确认产品是否有有效KC认证', null, 'ACTIVE'),
+(7, 'CERTIFICATION', 'KCs', 'KCs', 'INVOICE', 'MEDIUM', '韩国安全认证标志', '请确认产品是否符合KCs要求', null, 'ACTIVE');
